@@ -1,0 +1,315 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Трекер цен на подарки</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: var(--tg-theme-bg-color, #ffffff);
+            color: var(--tg-theme-text-color, #000000);
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 100%;
+            margin: 0 auto;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 20px;
+            font-size: 24px;
+        }
+
+        .gift-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+
+        .gift-card {
+            background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+            border-radius: 12px;
+            padding: 15px;
+            text-align: center;
+            transition: transform 0.2s;
+            cursor: pointer;
+        }
+
+        .gift-card:hover {
+            transform: translateY(-2px);
+        }
+
+        .gift-card.positive {
+            border: 2px solid #4CAF50;
+        }
+
+        .gift-card.negative {
+            border: 2px solid #f44336;
+        }
+
+        .gift-emoji {
+            font-size: 40px;
+            margin-bottom: 10px;
+        }
+
+        .gift-name {
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .gift-price {
+            font-size: 18px;
+            margin-bottom: 5px;
+        }
+
+        .gift-change {
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        .gift-change.positive {
+            color: #4CAF50;
+        }
+
+        .gift-change.negative {
+            color: #f44336;
+        }
+
+        .chart-container {
+            margin-top: 30px;
+            padding: 20px;
+            background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+            border-radius: 12px;
+        }
+
+        .chart-title {
+            font-size: 18px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            text-align: center;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 50px;
+        }
+
+        .filter-buttons {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            overflow-x: auto;
+            padding-bottom: 10px;
+        }
+
+        .filter-btn {
+            background: var(--tg-theme-button-color, #3390ec);
+            color: var(--tg-theme-button-text-color, #ffffff);
+            border: none;
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 14px;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        .filter-btn:hover {
+            opacity: 0.8;
+        }
+
+        .filter-btn.active {
+            background: var(--tg-theme-hint-color, #999999);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎁 Трекер цен на подарки</h1>
+        
+        <div class="filter-buttons">
+            <button class="filter-btn active" onclick="filterGifts('all')">Все</button>
+            <button class="filter-btn" onclick="filterGifts('gainers')">📈 Растут</button>
+            <button class="filter-btn" onclick="filterGifts('losers')">📉 Падают</button>
+            <button class="filter-btn" onclick="filterGifts('popular')">🔥 Популярные</button>
+        </div>
+
+        <div id="loading" class="loading">
+            <div>Загрузка данных...</div>
+        </div>
+
+        <div id="giftGrid" class="gift-grid" style="display: none;"></div>
+
+        <div class="chart-container" style="display: none;">
+            <div class="chart-title">История изменения цен</div>
+            <canvas id="priceChart"></canvas>
+        </div>
+    </div>
+
+    <script>
+        // Инициализация Telegram WebApp
+        const tg = window.Telegram.WebApp;
+        tg.ready();
+        tg.expand();
+
+        // Данные о подарках (в реальном приложении получать с сервера)
+        const giftsData = [
+            { id: 'snow_mittens', name: 'Snow Mittens', emoji: '🧤', price: 3.49, change: 12.58 },
+            { id: 'hanging_star', name: 'Hanging Star', emoji: '⭐', price: 4.49, change: -9.48 },
+            { id: 'record_player', name: 'Record Player', emoji: '📻', price: 8.17, change: -19.27 },
+            { id: 'pet_snake', name: 'Pet Snake', emoji: '🐍', price: 1.60, change: -11.11 },
+            { id: 'gem_signet', name: 'Gem Signet', emoji: '💍', price: 65.90, change: 8.66 },
+            { id: 'kissed_frog', name: 'Kissed Frog', emoji: '🐸', price: 27.99, change: 7.65 },
+            { id: 'diamond_ring', name: 'Diamond Ring', emoji: '💎', price: 14.94, change: 5.96 },
+            { id: 'plush_pepe', name: 'Plush Pepe', emoji: '🐸', price: 3909.28, change: 5.88 }
+        ];
+
+        let currentFilter = 'all';
+        let priceChart = null;
+
+        // Функция для отображения подарков
+        function displayGifts(filter = 'all') {
+            const gridElement = document.getElementById('giftGrid');
+            const loadingElement = document.getElementById('loading');
+            
+            let filteredGifts = [...giftsData];
+            
+            switch(filter) {
+                case 'gainers':
+                    filteredGifts = giftsData.filter(g => g.change > 0).sort((a, b) => b.change - a.change);
+                    break;
+                case 'losers':
+                    filteredGifts = giftsData.filter(g => g.change < 0).sort((a, b) => a.change - b.change);
+                    break;
+                case 'popular':
+                    filteredGifts = giftsData.sort((a, b) => b.price - a.price).slice(0, 6);
+                    break;
+            }
+
+            gridElement.innerHTML = filteredGifts.map(gift => {
+                const changeClass = gift.change > 0 ? 'positive' : 'negative';
+                const cardClass = gift.change > 0 ? 'positive' : 'negative';
+                const changeSymbol = gift.change > 0 ? '+' : '';
+                
+                return `
+                    <div class="gift-card ${cardClass}" onclick="showGiftDetails('${gift.id}')">
+                        <div class="gift-emoji">${gift.emoji}</div>
+                        <div class="gift-name">${gift.name}</div>
+                        <div class="gift-price">${gift.price.toFixed(2)} 💎</div>
+                        <div class="gift-change ${changeClass}">${changeSymbol}${gift.change.toFixed(2)}%</div>
+                    </div>
+                `;
+            }).join('');
+
+            loadingElement.style.display = 'none';
+            gridElement.style.display = 'grid';
+        }
+
+        // Функция фильтрации
+        function filterGifts(filter) {
+            currentFilter = filter;
+            
+            // Обновить активную кнопку
+            document.querySelectorAll('.filter-btn').forEach(btn => {
+                btn.classList.remove('active');
+            });
+            event.target.classList.add('active');
+            
+            displayGifts(filter);
+        }
+
+        // Показать детали подарка
+        function showGiftDetails(giftId) {
+            const gift = giftsData.find(g => g.id === giftId);
+            if (!gift) return;
+
+            // Показать график
+            document.querySelector('.chart-container').style.display = 'block';
+            
+            // Генерация случайных данных для графика (в реальном приложении использовать реальные данные)
+            const labels = [];
+            const data = [];
+            const now = new Date();
+            
+            for (let i = 6; i >= 0; i--) {
+                const date = new Date(now);
+                date.setDate(date.getDate() - i);
+                labels.push(date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }));
+                
+                // Генерация случайной цены на основе текущей
+                const randomChange = (Math.random() - 0.5) * 0.2;
+                const price = gift.price * (1 + randomChange);
+                data.push(price.toFixed(2));
+            }
+            data[data.length - 1] = gift.price.toFixed(2); // Последняя точка - текущая цена
+
+            // Обновить или создать график
+            if (priceChart) {
+                priceChart.destroy();
+            }
+
+            const ctx = document.getElementById('priceChart').getContext('2d');
+            priceChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: gift.name,
+                        data: data,
+                        borderColor: gift.change > 0 ? '#4CAF50' : '#f44336',
+                        backgroundColor: gift.change > 0 ? 'rgba(76, 175, 80, 0.1)' : 'rgba(244, 67, 54, 0.1)',
+                        tension: 0.4,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: false,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + ' 💎';
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+            // Прокрутить к графику
+            document.querySelector('.chart-container').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        // Инициализация при загрузке
+        window.addEventListener('load', () => {
+            displayGifts();
+        });
+
+        // Обработка темы Telegram
+        tg.onEvent('themeChanged', () => {
+            document.body.style.backgroundColor = tg.themeParams.bg_color;
+            document.body.style.color = tg.themeParams.text_color;
+        });
+    </script>
+</body>
+</html>
